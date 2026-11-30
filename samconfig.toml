@@ -1,0 +1,12 @@
+# SAM CLI 配置文件 - 自动化部署配置
+
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "music-platform"
+s3_prefix = "music-platform"
+region = "us-east-2"
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "DBPassword=\"<your-db-password>\" SpotifyClientId=\"mock_mode\" SpotifyClientSecret=\"mock_mode\""
+confirm_changeset = true
+resolve_s3 = true

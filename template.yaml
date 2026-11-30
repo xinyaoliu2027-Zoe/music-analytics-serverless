@@ -1,0 +1,329 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Smart Music Recommendation & Analytics Platform
+
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 512
+    Runtime: nodejs18.x
+    Environment:
+      Variables:
+        DB_NAME: music_platform
+        DB_USER: admin
+
+Parameters:
+  DBPassword:
+    Type: String
+    NoEcho: true
+    Description: RDS database password
+    MinLength: 8
+  
+  SpotifyClientId:
+    Type: String
+    Description: Spotify API Client ID
+    NoEcho: true
+  
+  SpotifyClientSecret:
+    Type: String
+    Description: Spotify API Client Secret
+    NoEcho: true
+
+Resources:
+  # API Gateway
+  MusicApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      Cors:
+        AllowMethods: "'GET,POST,PUT,DELETE,OPTIONS'"
+        AllowHeaders: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'"
+        AllowOrigin: "'*'"
+      Auth:
+        ApiKeyRequired: false
+
+  # Lambda Functions
+  
+  # Shared Lambda Layer
+  SharedLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: music-platform-shared
+      Description: Shared modules with dependencies v4
+      ContentUri: lambda/layers/shared/nodejs/
+      CompatibleRuntimes:
+        - nodejs18.x
+    Metadata:
+      BuildMethod: nodejs18.x
+  
+  # S3 Bucket for uploads (defined early to avoid circular dependency)
+  UploadBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub music-platform-uploads-${AWS::AccountId}
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders:
+              - "*"
+            AllowedMethods:
+              - GET
+              - PUT
+              - POST
+            AllowedOrigins:
+              - "*"
+            MaxAge: 3000
+
+  # RDS MySQL Database (defined early to avoid circular dependency)
+  MusicDatabase:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBInstanceIdentifier: music-recommendation-db
+      DBName: music_platform
+      DBInstanceClass: db.t3.micro
+      Engine: mysql
+      EngineVersion: "8.0.40"
+      MasterUsername: admin
+      MasterUserPassword: !Ref DBPassword
+      AllocatedStorage: 20
+      StorageType: gp2
+      PubliclyAccessible: true
+      BackupRetentionPeriod: 0
+      DeletionProtection: false
+
+  # Operation 1: Personalized Music Recommendation
+  RecommendationFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambda/recommendation/
+      Handler: index.handler
+      Layers:
+        - !Ref SharedLayer
+      Environment:
+        Variables:
+          SPOTIFY_CLIENT_ID: !Ref SpotifyClientId
+          SPOTIFY_CLIENT_SECRET: !Ref SpotifyClientSecret
+          DB_PASSWORD: !Ref DBPassword
+          DB_HOST: !GetAtt MusicDatabase.Endpoint.Address
+          DB_PORT: !GetAtt MusicDatabase.Endpoint.Port
+          S3_BUCKET_NAME: !Ref UploadBucket
+      Policies:
+        - AWSLambdaVPCAccessExecutionRole
+        - Statement:
+          - Effect: Allow
+            Action:
+              - rds:*
+            Resource: !GetAtt MusicDatabase.DBInstanceArn
+      Events:
+        GetRecommendations:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MusicApi
+            Path: /recommendations
+            Method: get
+
+  # Operation 2: Listening History Analytics
+  AnalyticsUploadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambda/analytics/
+      Handler: upload.handler
+      Layers:
+        - !Ref SharedLayer
+      Environment:
+        Variables:
+          DB_PASSWORD: !Ref DBPassword
+          DB_HOST: !GetAtt MusicDatabase.Endpoint.Address
+          DB_PORT: !GetAtt MusicDatabase.Endpoint.Port
+          S3_BUCKET_NAME: !Ref UploadBucket
+      Policies:
+        - AWSLambdaVPCAccessExecutionRole
+        - S3CrudPolicy:
+            BucketName: !Ref UploadBucket
+        - Statement:
+          - Effect: Allow
+            Action:
+              - rds:*
+            Resource: !GetAtt MusicDatabase.DBInstanceArn
+      Events:
+        UploadHistory:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MusicApi
+            Path: /analytics/upload
+            Method: post
+
+  AnalyticsProcessFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambda/analytics/
+      Handler: process.handler
+      Timeout: 300
+      MemorySize: 1024
+      Layers:
+        - !Ref SharedLayer
+      Environment:
+        Variables:
+          DB_PASSWORD: !Ref DBPassword
+          DB_HOST: !GetAtt MusicDatabase.Endpoint.Address
+          DB_PORT: !GetAtt MusicDatabase.Endpoint.Port
+          S3_BUCKET_NAME: !Ref UploadBucket
+      Policies:
+        - AWSLambdaVPCAccessExecutionRole
+        - S3ReadPolicy:
+            BucketName: !Ref UploadBucket
+        - Statement:
+          - Effect: Allow
+            Action:
+              - rds:*
+            Resource: !GetAtt MusicDatabase.DBInstanceArn
+      Events:
+        ProcessData:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MusicApi
+            Path: /analytics/process
+            Method: post
+
+  AnalyticsReportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambda/analytics/
+      Handler: report.handler
+      Layers:
+        - !Ref SharedLayer
+      Environment:
+        Variables:
+          DB_PASSWORD: !Ref DBPassword
+          DB_HOST: !GetAtt MusicDatabase.Endpoint.Address
+          DB_PORT: !GetAtt MusicDatabase.Endpoint.Port
+          S3_BUCKET_NAME: !Ref UploadBucket
+      Policies:
+        - AWSLambdaVPCAccessExecutionRole
+        - Statement:
+          - Effect: Allow
+            Action:
+              - rds:*
+            Resource: !GetAtt MusicDatabase.DBInstanceArn
+      Events:
+        GetReport:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MusicApi
+            Path: /analytics/report
+            Method: get
+
+  # Operation 3: AI-Powered Sentiment Analysis
+  SentimentAnalysisFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambda/sentiment/
+      Handler: index.handler
+      Layers:
+        - !Ref SharedLayer
+      Environment:
+        Variables:
+          SPOTIFY_CLIENT_ID: !Ref SpotifyClientId
+          SPOTIFY_CLIENT_SECRET: !Ref SpotifyClientSecret
+          DB_PASSWORD: !Ref DBPassword
+          DB_HOST: !GetAtt MusicDatabase.Endpoint.Address
+          DB_PORT: !GetAtt MusicDatabase.Endpoint.Port
+          S3_BUCKET_NAME: !Ref UploadBucket
+      Policies:
+        - AWSLambdaVPCAccessExecutionRole
+        - ComprehendBasicAccessPolicy: {}
+        - Statement:
+          - Effect: Allow
+            Action:
+              - rds:*
+            Resource: !GetAtt MusicDatabase.DBInstanceArn
+      Events:
+        AnalyzeSentiment:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MusicApi
+            Path: /sentiment/analyze
+            Method: post
+
+  # User Management Functions
+  CreateUserFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: lambda/users/
+      Handler: create.handler
+      Layers:
+        - !Ref SharedLayer
+      Environment:
+        Variables:
+          DB_PASSWORD: !Ref DBPassword
+          DB_HOST: !GetAtt MusicDatabase.Endpoint.Address
+          DB_PORT: !GetAtt MusicDatabase.Endpoint.Port
+          S3_BUCKET_NAME: !Ref UploadBucket
+      Policies:
+        - AWSLambdaVPCAccessExecutionRole
+        - Statement:
+          - Effect: Allow
+            Action:
+              - rds:*
+            Resource: !GetAtt MusicDatabase.DBInstanceArn
+      Events:
+        CreateUser:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MusicApi
+            Path: /users
+            Method: post
+
+  # VPC Configuration (simplified for demo)
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.1.0/24
+      MapPublicIpOnLaunch: true
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+
+  AttachGateway:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref VPC
+      InternetGatewayId: !Ref InternetGateway
+
+Outputs:
+  ApiEndpoint:
+    Description: API Gateway endpoint URL
+    Value: !Sub "https://${MusicApi}.execute-api.${AWS::Region}.amazonaws.com/prod/"
+    Export:
+      Name: MusicPlatformApiEndpoint
+
+  S3BucketName:
+    Description: S3 bucket for file uploads
+    Value: !Ref UploadBucket
+    Export:
+      Name: MusicPlatformS3Bucket
+
+  DatabaseEndpoint:
+    Description: RDS database endpoint
+    Value: !GetAtt MusicDatabase.Endpoint.Address
+    Export:
+      Name: MusicPlatformDBEndpoint
+
+  RecommendationFunctionArn:
+    Description: Recommendation Lambda Function ARN
+    Value: !GetAtt RecommendationFunction.Arn
+
+  AnalyticsFunctionArn:
+    Description: Analytics Lambda Function ARN
+    Value: !GetAtt AnalyticsProcessFunction.Arn
+
+  SentimentFunctionArn:
+    Description: Sentiment Analysis Lambda Function ARN
+    Value: !GetAtt SentimentAnalysisFunction.Arn

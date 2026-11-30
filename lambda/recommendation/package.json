@@ -1,0 +1,16 @@
+{
+  "name": "recommendation-lambda",
+  "version": "1.0.0",
+  "description": "Lambda function for personalized music recommendations via Spotify API",
+  "main": "index.js",
+  "scripts": {
+    "test": "jest"
+  },
+  "dependencies": {
+    "axios": "^1.6.0",
+    "mysql2": "^3.6.0"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0"
+  }
+}
