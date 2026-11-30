@@ -228,6 +228,7 @@ Resources:
           DB_HOST: !GetAtt MusicDatabase.Endpoint.Address
           DB_PORT: !GetAtt MusicDatabase.Endpoint.Port
           S3_BUCKET_NAME: !Ref UploadBucket
+          SENTIMENT_MODE: comprehend
       Policies:
         - AWSLambdaVPCAccessExecutionRole
         - ComprehendBasicAccessPolicy: {}

@@ -15,7 +15,7 @@ const AWS = require('aws-sdk');
 const { getDbConnection, closeDbConnection } = require('/opt/nodejs/shared/database');
 const { getSpotifyToken, getTrack } = require('/opt/nodejs/shared/spotify');
 
-const comprehend = new AWS.Comprehend({ region: process.env.AWS_REGION || 'us-east-1' });
+const comprehend = new AWS.Comprehend({ region: process.env.AWS_REGION || 'us-east-2' });
 
 exports.handler = async (event) => {
     console.log('Sentiment analysis request received:', JSON.stringify(event));
@@ -196,21 +196,41 @@ function generateReviewText(track) {
 }
 
 /**
- * Analyze sentiment using mock detection (no Comprehend subscription needed)
+ * Analyze sentiment with Amazon Comprehend (DetectSentiment).
+ * Set SENTIMENT_MODE=keyword to use the offline keyword scorer instead
+ * (for local testing without AWS).
  */
 async function analyzeSentiment(text) {
+    if ((process.env.SENTIMENT_MODE || 'comprehend') === 'keyword') {
+        return keywordSentiment(text);
+    }
+    // Comprehend accepts up to 5,000 bytes of UTF-8 text per request
+    const trimmed = Buffer.from(text, 'utf8').subarray(0, 4900).toString('utf8');
+    const result = await comprehend.detectSentiment({
+        Text: trimmed,
+        LanguageCode: 'en'
+    }).promise();
+    console.log(`Comprehend result: ${result.Sentiment}`, JSON.stringify(result.SentimentScore));
+    return {
+        Sentiment: result.Sentiment,            // POSITIVE | NEGATIVE | NEUTRAL | MIXED
+        SentimentScore: result.SentimentScore   // { Positive, Negative, Neutral, Mixed }
+    };
+}
+
+/**
+ * Offline keyword-based scorer, returning the same shape as Comprehend.
+ */
+function keywordSentiment(text) {
     const positiveWords = ['love', 'amazing', 'great', 'fantastic', 'excellent', 'wonderful', 'best', 'good', 'awesome', 'perfect'];
     const negativeWords = ['hate', 'terrible', 'awful', 'bad', 'worst', 'horrible', 'disappointing', 'poor', 'dislike'];
-    
+
     const lowerText = text.toLowerCase();
     const posCount = positiveWords.filter(w => lowerText.includes(w)).length;
     const negCount = negativeWords.filter(w => lowerText.includes(w)).length;
-    
-    console.log(`Mock sentiment analysis: text="${text}", posCount=${posCount}, negCount=${negCount}`);
-    
+
     let sentiment = 'NEUTRAL';
     let positiveScore = 0.5, negativeScore = 0.3, neutralScore = 0.2;
-    
+
     if (posCount > negCount) {
         sentiment = 'POSITIVE';
         positiveScore = Math.min(0.9, 0.5 + (posCount * 0.1));
@@ -222,17 +242,10 @@ async function analyzeSentiment(text) {
         negativeScore = Math.min(0.9, 0.5 + (negCount * 0.1));
         neutralScore = Math.max(0.05, 1 - positiveScore - negativeScore);
     }
-    
-    console.log(`Mock sentiment result: ${sentiment} (pos=${positiveScore}, neg=${negativeScore}, neu=${neutralScore})`);
-    
+
     return {
         Sentiment: sentiment,
-        SentimentScore: {
-            Positive: positiveScore,
-            Negative: negativeScore,
-            Neutral: neutralScore,
-            Mixed: 0.0
-        }
+        SentimentScore: { Positive: positiveScore, Negative: negativeScore, Neutral: neutralScore, Mixed: 0.0 }
     };
 }
 
@@ -329,3 +342,6 @@ async function reRankRecommendations(connection, userId) {
         throw error;
     }
 }
+
+// Exported for unit tests
+exports._analyzeSentiment = analyzeSentiment;

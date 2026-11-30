@@ -25,7 +25,7 @@ All infrastructure (API, functions, layer, S3 bucket, RDS instance, VPC) is defi
 | POST | `/analytics/upload` | Return a pre-signed S3 URL (5-minute expiry) for uploading a listening-history CSV, and create an upload job |
 | POST | `/analytics/process` | Parse the CSV from S3 and compute peak listening hours, top genres, weekly/monthly trends, and genre distribution; save to RDS |
 | GET | `/analytics/report?userId=` | Return the computed analytics for a date range |
-| POST | `/sentiment/analyze` | Score review text as positive / negative / neutral and re-rank the user's recommendations |
+| POST | `/sentiment/analyze` | Score review text with Amazon Comprehend (positive / negative / neutral / mixed) and re-rank the user's recommendations |
 
 ## How recommendations are scored
 
@@ -34,7 +34,9 @@ Each candidate track gets a weighted score: 20% popularity, 30% match to the use
 ## Current limitations (honest notes)
 
 - **Music data is a built-in sample of 10 tracks**, not the live Spotify API. Spotify closed its audio-features endpoint to new apps in late 2024, so the project uses a local track list with the same fields.
-- **Sentiment uses a keyword-based scorer** in place of Amazon Comprehend, to keep the demo free. The function returns results in Comprehend's response format, so switching to the real service is a small change.
+- Review text for each track is generated from its metadata unless the client sends real comments (`comments` in the request).
+
+Sentiment is scored with **Amazon Comprehend** (`DetectSentiment`). Set `SENTIMENT_MODE=keyword` to use an offline keyword scorer with the same response shape for local testing.
 
 ## Deploy
 
@@ -48,11 +50,17 @@ mysql -h <rds-endpoint> -u admin -p < database/schema.sql
 API_ENDPOINT=<api-url> ./scripts/test_api.sh
 ```
 
+Unit tests (no AWS needed):
+
+```bash
+node --test tests/sentiment.test.js
+```
+
 Delete the stack when you are done (`sam delete`), since the RDS instance is billed while it runs.
 
 ## Tech
 
-Node.js · AWS Lambda, API Gateway, S3, RDS MySQL, SAM (CloudFormation) · SQL (stored procedures, composite indexes) · HTML/JavaScript client
+Node.js · AWS Lambda, API Gateway, S3, RDS MySQL, Comprehend, SAM (CloudFormation) · SQL (stored procedures, composite indexes) · HTML/JavaScript client
 
 ---
 Author: Xinyao Liu · MS in Information Technology, Northwestern University
