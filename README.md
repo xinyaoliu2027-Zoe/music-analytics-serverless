@@ -45,7 +45,7 @@ cp .env.example .env          # set DB_PASSWORD (never commit .env)
 sam build
 sam deploy --guided           # or ./deploy.sh
 mysql -h <rds-endpoint> -u admin -p < database/schema.sql
-./scripts/test_api.sh <api-url>
+API_ENDPOINT=<api-url> ./scripts/test_api.sh
 ```
 
 Delete the stack when you are done (`sam delete`), since the RDS instance is billed while it runs.
